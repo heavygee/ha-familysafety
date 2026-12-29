@@ -154,7 +154,7 @@ class OptionsFlow(config_entries.OptionsFlowWithConfigEntry):
         if expr is None:
             expr = CONF_EXPR_DEFAULT
 
-        await self.family_safety.api.end_session()
+        await self.family_safety.close()
         self.options.update({
             "refresh_token": refresh_token,
             "update_interval": update_interval,
@@ -285,10 +285,12 @@ class OptionsFlow(config_entries.OptionsFlowWithConfigEntry):
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.FlowResult:
         """First step."""
-        self.family_safety = await FamilySafety.create(
+        auth = await Authenticator.create(
             token=self.config_entry.data["refresh_token"],
             use_refresh_token=True
         )
+        self.family_safety = FamilySafety(auth)
+        await self.family_safety.update()
         return self.async_show_menu(
             step_id="init",
             menu_options=["auth", "applications", "accounts"]

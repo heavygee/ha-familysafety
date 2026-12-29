@@ -3,6 +3,7 @@
 import logging
 
 from pyfamilysafety import FamilySafety
+from pyfamilysafety.authenticator import Authenticator
 from pyfamilysafety.exceptions import HttpException, Unauthorized, AggregatorException
 
 from homeassistant.config_entries import ConfigEntry
@@ -13,7 +14,7 @@ from homeassistant.exceptions import (
     HomeAssistantError
 )
 
-from .const import DOMAIN, AGG_ERROR, CONF_EXPR_DEFAULT, CONF_KEY_EXPR
+from .const import AGG_ERROR, CONF_EXPR_DEFAULT, CONF_KEY_EXPR
 from .coordinator import FamilySafetyCoordinator
 from .config_entry import FamilySafetyConfigEntry
 
@@ -23,21 +24,21 @@ PLATFORMS = [Platform.SENSOR, Platform.SWITCH]
 
 async def async_setup_entry(hass: HomeAssistant, entry: FamilySafetyConfigEntry) -> bool:
     """Create ConfigEntry."""
-    hass.data.setdefault(DOMAIN, {})
     _LOGGER.debug("Got request to setup entry.")
     try:
-        familysafety = await FamilySafety.create(
+        auth = await Authenticator.create(
             token=entry.options.get(
                 "refresh_token", entry.options.get("refresh_token", entry.data.get("refresh_token"))),
-            use_refresh_token=True,
-            experimental=entry.options.get(CONF_KEY_EXPR, CONF_EXPR_DEFAULT)
+            use_refresh_token=True
         )
+        familysafety = FamilySafety(auth)
+        familysafety.experimental = entry.options.get(CONF_KEY_EXPR, CONF_EXPR_DEFAULT)
+        await familysafety.update()
         _LOGGER.debug("Login successful, setting up coordinator.")
         entry.runtime_data = FamilySafetyCoordinator(
             hass,
             familysafety,
             entry.options.get("update_interval", entry.data["update_interval"]))
-        # no need to fetch initial data as this is already handled on creation
     except AggregatorException as err:
         _LOGGER.error(AGG_ERROR)
         raise CannotConnect from err
@@ -60,14 +61,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: FamilySafetyConfigEntry)
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: FamilySafetyConfigEntry) -> bool:
     """Unload a config entry."""
     _LOGGER.debug("Unloading config entry %s", entry.entry_id)
-    await hass.data[DOMAIN][entry.entry_id].api.api.end_session()
-    if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        hass.data[DOMAIN].pop(entry.entry_id)
-
-    return unload_ok
+    await entry.runtime_data.api.close()
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
 class CannotConnect(HomeAssistantError):
